@@ -24,7 +24,9 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QHostAddress>
 #include <QMetaEnum>
+#include <QNetworkInterface>
 #include <QProcess>
 #include <QSignalSpy>
 
@@ -76,6 +78,7 @@ private Q_SLOTS:
     void asyncRequest();
     void pendingRequestFailsOnClose();
     void connectFailureReportsClosedAndThrows();
+    void connectsToALinkLocalAddressByItsZoneId();
     void connectingAgainReplacesTheConnection();
     void reconnectingSurvivesASlotDeletingTheClientOnClosed();
     void blockingReconnectReturnsIfASlotDeletesTheClientOnClosed();
@@ -282,6 +285,40 @@ void CoreTestCase::connectFailureReportsClosedAndThrows() {
     QCOMPARE(statuses.count(), 2);
     QCOMPARE(statuses.at(0).at(0).value<ConnectionStatus>(), ConnectionStatus::Connecting);
     QCOMPARE(statuses.at(1).at(0).value<ConnectionStatus>(), ConnectionStatus::Closed);
+}
+
+void CoreTestCase::connectsToALinkLocalAddressByItsZoneId() {
+    QString address;
+    for (const QNetworkInterface& iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!flags.testFlag(QNetworkInterface::IsRunning) || flags.testFlag(QNetworkInterface::IsLoopBack))
+            continue;
+        for (const QNetworkAddressEntry& entry : iface.addressEntries()) {
+            QHostAddress ip = entry.ip();
+            if (ip.protocol() == QAbstractSocket::IPv6Protocol && ip.isLinkLocal()) {
+                // Qt may name the interface, but only a numeric zone ID works with every getaddrinfo.
+                ip.setScopeId(QString::number(iface.index()));
+                address = ip.toString();
+                break;
+            }
+        }
+        if (!address.isEmpty())
+            break;
+    }
+    if (address.isEmpty())
+        QSKIP("No running interface has a link-local IPv6 address");
+
+    QUrl url;
+    url.setScheme("nats");
+    url.setHost(address);
+    url.setPort(4222);
+    Client c;
+    try {
+        c.connectToServer(optionsFor(url));
+    } catch (const QException& e) {
+        QFAIL(qPrintable(address + ": " + e.what()));
+    }
+    QCOMPARE(c.status(), ConnectionStatus::Connected);
 }
 
 void CoreTestCase::reconnectingSurvivesASlotDeletingTheClientOnClosed() {
