@@ -357,6 +357,19 @@ auto convertAndHandle(const Message& msg, const char* reply, F&& handler) -> std
     return handler(msgPtr);
 }
 
+// cnats passes the host to getaddrinfo undecoded, so a zone ID must read "%21", not "%2521".
+inline QByteArray toCnatsUrl(const QUrl& url) {
+    QByteArray encoded = url.toEncoded();
+    const QString host = url.host(QUrl::FullyEncoded);
+    if (!host.contains(u'%'))
+        return encoded;
+    const QByteArray encodedHost = '[' + host.toUtf8() + ']';
+    const qsizetype at = encoded.indexOf(encodedHost);
+    if (at >= 0)
+        encoded.replace(at, encodedHost.size(), '[' + url.host(QUrl::FullyDecoded).toUtf8() + ']');
+    return encoded;
+}
+
 template <typename F>
 auto convertAndHandle(const Options& opts, F&& handler) -> std::invoke_result_t<F, NatsOptsPtr&> {
     StringArena a;
@@ -369,7 +382,7 @@ auto convertAndHandle(const Options& opts, F&& handler) -> std::invoke_result_t<
         QVector<const char*> ptrs;
         for (const auto& url : opts.servers) {
             // TODO check for invalid URL
-            l.append(url.toEncoded());
+            l.append(toCnatsUrl(url));
             ptrs.append(l.last().constData());
         }
         checkError(natsOptions_SetServers(o, ptrs.data(), static_cast<int>(ptrs.size())));
