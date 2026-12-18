@@ -92,6 +92,8 @@ struct ConnectionCore {
     std::function<QByteArray()> tokenHandler;
     // The handler's last token, which cnats reads after the handler returns. cnats asks for one connect at a time.
     QByteArray token;
+    // Options::inboxPrefix, which cnats applies to its own requests but not to inboxes made with natsInbox_Create.
+    QByteArray inboxPrefix;
 };
 
 // Run every Client's background connects and closes, and its asynchronous subscribes. They're separate so that

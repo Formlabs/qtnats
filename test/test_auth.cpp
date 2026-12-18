@@ -243,6 +243,13 @@ void AuthTestCase::inboxPrefixNamesReplySubjects() {
     } catch (const Exception& e) {
         QFAIL(e.what());
     }
+    QFuture<Message> asyncReply = c.asyncRequest(Message("service", "foo"), NatsTimeout{2000});
+    QTRY_VERIFY_WITH_TIMEOUT(asyncReply.isFinished(), 5000);
+    try {
+        QCOMPARE(asyncReply.result().data, QByteArray("bla"));
+    } catch (const Exception& e) {
+        QFAIL(e.what());
+    }
     responder.close();
     responder.waitForFinished();
 }

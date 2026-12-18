@@ -282,6 +282,7 @@ std::pair<std::shared_ptr<ConnectionCore>, std::shared_ptr<natsOptions>> Client:
         checkError(natsOptions_SetClosedCB(nats_opts, &closedHandler, core.get()));
         checkError(natsOptions_SetDisconnectedCB(nats_opts, &disconnectedHandler, core.get()));
         checkError(natsOptions_SetReconnectedCB(nats_opts, &reconnectedHandler, core.get()));
+        core->inboxPrefix = opts.inboxPrefix.toUtf8();
         if (opts.tokenHandler) {
             core->tokenHandler = opts.tokenHandler;
             checkError(natsOptions_SetTokenHandler(nats_opts, &tokenHandler, core.get()));
@@ -396,9 +397,22 @@ Message Client::request(const Message& msg, NatsTimeout timeout) {
     });
 }
 
+namespace {
+
+// A unique inbox under prefix, or under cnats's default "_INBOX" if prefix is empty.
+QByteArray prefixedInbox(const QByteArray& prefix) {
+    const QByteArray inbox = Client::newInbox();
+    if (prefix.isEmpty())
+        return inbox;
+    constexpr QByteArrayView defaultPrefix("_INBOX.");
+    return prefix + '.' + inbox.sliced(defaultPrefix.size());
+}
+
+} // namespace
+
 QFuture<Message> Client::asyncRequest(const Message& msg, NatsTimeout timeout) {
     natsConnection* const conn = connection();
-    const QByteArray inbox = Client::newInbox();
+    const QByteArray inbox = prefixedInbox(m_core->inboxPrefix);
 
     // QFutureInterface is undocumented; Qt6 provides QPromise instead
     // based on https://stackoverflow.com/questions/59197694/qt-how-to-create-a-qfuture-from-a-thread
