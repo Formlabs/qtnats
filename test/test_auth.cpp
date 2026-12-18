@@ -112,6 +112,7 @@ private Q_SLOTS:
     void userCredentialsAuthenticate();
     void inboxPrefixNamesReplySubjects();
     void serverCertificateIsVerified();
+    void tlsHandshakeFirstServerNeedsTheOption();
 };
 
 void AuthTestCase::tokenHandlerGivesTheTokenForEachConnect() {
@@ -254,10 +255,11 @@ void AuthTestCase::inboxPrefixNamesReplySubjects() {
     responder.waitForFinished();
 }
 
-void AuthTestCase::serverCertificateIsVerified() {
-    if (QStandardPaths::findExecutable(QStringLiteral("openssl")).isEmpty())
-        QSKIP("Needs openssl in PATH to make the certificates");
-    ConfiguredServer server;
+namespace {
+
+// Makes a CA (ca.pem) whose certificate for localhost (server.pem, server.key) the server presents, and an unrelated CA
+// (other-ca.pem), in the server's directory.
+bool makeCertificates(ConfiguredServer& server) {
     const QString dir = server.path(QString());
     const QString openssl = QStringLiteral("openssl");
     const auto makeCa = [&](const QString& name) {
@@ -267,24 +269,38 @@ void AuthTestCase::serverCertificateIsVerified() {
                     dir)
                     .isNull();
     };
-    QVERIFY(makeCa(QStringLiteral("ca")));
-    QVERIFY(makeCa(QStringLiteral("other-ca")));
+    if (!makeCa(QStringLiteral("ca")) || !makeCa(QStringLiteral("other-ca")))
+        return false;
     QFile extensions(server.path(QStringLiteral("server.ext")));
-    QVERIFY(extensions.open(QIODevice::WriteOnly));
+    if (!extensions.open(QIODevice::WriteOnly))
+        return false;
     extensions.write("subjectAltName=DNS:localhost\n");
     extensions.close();
-    QVERIFY(!run(openssl,
-                 {"req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", "server.key", "-out",
-                  "server.csr"},
-                 dir)
-                 .isNull());
-    QVERIFY(!run(openssl,
-                 {"x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days",
-                  "3650", "-extfile", "server.ext", "-out", "server.pem"},
-                 dir)
-                 .isNull());
-    QVERIFY(server.start(QStringLiteral("tls { cert_file: \"%1\", key_file: \"%2\" }")
-                             .arg(server.path(QStringLiteral("server.pem")), server.path(QStringLiteral("server.key")))));
+    return !run(openssl,
+                {"req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", "server.key", "-out",
+                 "server.csr"},
+                dir)
+                .isNull()
+        && !run(openssl,
+                {"x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days",
+                 "3650", "-extfile", "server.ext", "-out", "server.pem"},
+                dir)
+                .isNull();
+}
+
+QString tlsBlock(ConfiguredServer& server, const QString& extra = {}) {
+    return QStringLiteral("tls {\n  cert_file: \"%1\"\n  key_file: \"%2\"\n  %3\n}")
+        .arg(server.path(QStringLiteral("server.pem")), server.path(QStringLiteral("server.key")), extra);
+}
+
+} // namespace
+
+void AuthTestCase::serverCertificateIsVerified() {
+    if (QStandardPaths::findExecutable(QStringLiteral("openssl")).isEmpty())
+        QSKIP("Needs openssl in PATH to make the certificates");
+    ConfiguredServer server;
+    QVERIFY(makeCertificates(server));
+    QVERIFY(server.start(tlsBlock(server)));
 
     Options options = optionsFor(localServer);
     options.secure = true;
@@ -309,6 +325,31 @@ void AuthTestCase::serverCertificateIsVerified() {
     // A certificate from a CA the client doesn't trust, as from a server impersonating the real one.
     options.caFile = QString::fromUtf8(readFile(server.path(QStringLiteral("other-ca.pem"))));
     expectConnectFails(options);
+}
+
+// Such a server sends nothing until the client has started TLS, so a client waiting for its greeting times out.
+void AuthTestCase::tlsHandshakeFirstServerNeedsTheOption() {
+    if (QStandardPaths::findExecutable(QStringLiteral("openssl")).isEmpty())
+        QSKIP("Needs openssl in PATH to make the certificates");
+    ConfiguredServer server;
+    QVERIFY(makeCertificates(server));
+    QVERIFY(server.start(tlsBlock(server, QStringLiteral("handshake_first: true"))));
+
+    Options options = optionsFor(localServer);
+    options.secure = true;
+    options.allowReconnect = false;
+    options.caFile = QString::fromUtf8(readFile(server.path(QStringLiteral("ca.pem"))));
+    expectConnectFails(options);
+
+    options.tlsHandshakeFirst = true;
+    options.secure = false;
+    Client c;
+    try {
+        c.connectToServer(options);
+    } catch (const Exception& e) {
+        QFAIL(e.what());
+    }
+    QVERIFY(c.ping());
 }
 
 QTEST_GUILESS_MAIN(AuthTestCase)

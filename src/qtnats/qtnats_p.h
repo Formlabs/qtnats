@@ -415,6 +415,9 @@ auto convertAndHandle(const Options& opts, F&& handler) -> std::invoke_result_t<
     if (opts.secure) {
         checkError(natsOptions_SetSecure(o, true));
     }
+    if (opts.tlsHandshakeFirst) {
+        checkError(natsOptions_TLSHandshakeFirst(o));
+    }
     if (!opts.caFile.isEmpty()) {
         checkError(natsOptions_SetCATrustedCertificates(o, a.add(opts.caFile)));
     }
