@@ -65,6 +65,11 @@ and `connectToServerAsync`'s result, are emitted on cnats or qtnats threads, so 
 server can take. At exit the process waits for background closes still in progress, so they finish cleanly; set
 `writeDeadline` to bound that wait.
 
+`Options::userCredentials` authenticates with a user JWT and its NKey seed, the contents of a .creds file.
+`Options::tokenHandler` gives the token for each connect and reconnect, so a reconnect after a token expires can send a
+refreshed one. It runs on a cnats thread, and can't be combined with `Options::token`. `Options::inboxPrefix` replaces
+`_INBOX` as the start of reply subjects, for servers that let each client subscribe only to its own inboxes.
+
 ## Subscription Class
 Represents a NATS subscription. Do not create the object yourself - use the factory functions `Client::subscribe`,
 `JetStream::subscribe` or `JetStream::subscribeAsync`. Deleting it unsubscribes; it is safe while messages are still
