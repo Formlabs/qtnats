@@ -156,6 +156,19 @@ void disconnectedHandler(natsConnection* /*nc*/, void* closure) {
     setStatus(core, ConnectionStatus::Disconnected);
 }
 
+// cnats calls this while holding the connection's lock, so it must not take core.mutex, which is held around calls
+// into cnats.
+const char* tokenHandler(void* closure) {
+    ConnectionCore& core = coreFrom(closure);
+    try {
+        core.token = core.tokenHandler();
+    } catch (...) {
+        // An exception must not cross into cnats. The server then refuses the empty token.
+        core.token.clear();
+    }
+    return core.token.constData();
+}
+
 void closeNow(natsConnection* conn) {
     natsConnection_Close(conn);
     natsConnection_Destroy(conn);
@@ -269,6 +282,10 @@ std::pair<std::shared_ptr<ConnectionCore>, std::shared_ptr<natsOptions>> Client:
         checkError(natsOptions_SetClosedCB(nats_opts, &closedHandler, core.get()));
         checkError(natsOptions_SetDisconnectedCB(nats_opts, &disconnectedHandler, core.get()));
         checkError(natsOptions_SetReconnectedCB(nats_opts, &reconnectedHandler, core.get()));
+        if (opts.tokenHandler) {
+            core->tokenHandler = opts.tokenHandler;
+            checkError(natsOptions_SetTokenHandler(nats_opts, &tokenHandler, core.get()));
+        }
         return std::shared_ptr<natsOptions>(c.release(), NatsOptsDeleter{});
     });
 

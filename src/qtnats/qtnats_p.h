@@ -89,6 +89,9 @@ struct ConnectionCore {
     std::shared_ptr<SubscriptionRegistry> registry;
     // Keeps this core alive for cnats from a successful connect until the closed callback, its last callback.
     std::shared_ptr<ConnectionCore> cnatsRef;
+    std::function<QByteArray()> tokenHandler;
+    // The handler's last token, which cnats reads after the handler returns. cnats asks for one connect at a time.
+    QByteArray token;
 };
 
 // Run every Client's background connects and closes, and its asynchronous subscribes. They're separate so that
@@ -388,7 +391,20 @@ auto convertAndHandle(const Options& opts, F&& handler) -> std::invoke_result_t<
         checkError(natsOptions_SetServers(o, ptrs.data(), static_cast<int>(ptrs.size())));
     }
     checkError(natsOptions_SetUserInfo(o, a.add(opts.user), a.add(opts.password)));
-    checkError(natsOptions_SetToken(o, a.add(opts.token)));
+    if (opts.tokenHandler && !opts.token.isEmpty()) {
+        throw Exception(NATS_INVALID_ARG);
+    }
+    // cnats refuses a token handler alongside any token, even an empty one. The caller sets the handler, which needs
+    // a closure that lives as long as the connection.
+    if (!opts.tokenHandler) {
+        checkError(natsOptions_SetToken(o, a.add(opts.token)));
+    }
+    if (!opts.userCredentials.isEmpty()) {
+        checkError(natsOptions_SetUserCredentialsFromMemory(o, a.add(opts.userCredentials)));
+    }
+    if (!opts.inboxPrefix.isEmpty()) {
+        checkError(natsOptions_SetCustomInboxPrefix(o, a.add(opts.inboxPrefix)));
+    }
     checkError(natsOptions_SetNoRandomize(o, !opts.randomize)); // NB! reverted flag
     checkError(natsOptions_SetTimeout(o, opts.timeout.count()));
     checkError(natsOptions_SetName(o, a.add(opts.name)));

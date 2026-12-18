@@ -129,6 +129,10 @@ if (BUILD_QT_NATS_INTEGRATION_TESTING)
     add_test(NAME test_core COMMAND test_core)
     target_link_libraries(test_core PRIVATE qtnats Qt::Network Qt::Test)
 
+    add_executable(test_auth test/test_auth.cpp)
+    add_test(NAME test_auth COMMAND test_auth)
+    target_link_libraries(test_auth PRIVATE qtnats Qt::Network Qt::Test)
+
     add_executable(test_jetstream test/test_jetstream.cpp)
     add_test(NAME test_jetstream COMMAND test_jetstream)
     target_link_libraries(test_jetstream PRIVATE qtnats Qt::Test)

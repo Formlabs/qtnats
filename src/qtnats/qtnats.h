@@ -17,6 +17,7 @@
 #pragma once
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -606,6 +607,14 @@ struct QTNATS_EXPORT Options {
     QString certFile; // Client certificate file path
     QString keyFile;  // Client private key file path
     QString caFile;   // CA certificate for server verification
+
+    // A user JWT and its NKey seed, in the format of a .creds file.
+    QByteArray userCredentials;
+    // Gives the token for each connect and reconnect, in place of a fixed token, so a reconnect can send a
+    // refreshed one. It runs on a cnats thread. Connecting with both this and token fails with NATS_INVALID_ARG.
+    std::function<QByteArray()> tokenHandler;
+    // Replaces "_INBOX" as the start of reply subjects, for servers that let a client subscribe only to its own.
+    QString inboxPrefix;
 };
 
 #pragma endregion
