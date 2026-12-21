@@ -607,6 +607,9 @@ struct QTNATS_EXPORT Options {
     QString certFile; // Client certificate file path
     QString keyFile;  // Client private key file path
     QString caFile;   // CA certificate for server verification
+    // Starts TLS before the server's greeting, for a server that expects that (its tls block sets handshake_first).
+    // Implies secure.
+    bool tlsHandshakeFirst = false;
 
     // A user JWT and its NKey seed, in the format of a .creds file.
     QByteArray userCredentials;
