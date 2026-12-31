@@ -114,6 +114,8 @@ void CoreTestCase::initTestCase() {
 void CoreTestCase::cleanupTestCase() {
     natsServer.close();
     natsServer.waitForFinished();
+    // Times out if any connection has leaked.
+    QCOMPARE(nats_CloseAndWait(10000), NATS_OK);
 }
 
 void CoreTestCase::deleteFromDirectSlot() {

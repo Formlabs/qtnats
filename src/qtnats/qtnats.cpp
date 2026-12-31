@@ -75,11 +75,15 @@ public:
     SubscribeThreadPool() { setMaxThreadCount(32); }
 };
 
-// Owns an asyncRequest's QFutureInterface for cnats. Freed in onComplete, after the subscription's last callback.
-using FutureHolder = std::shared_ptr<QFutureInterface<Message>>;
+// An asyncRequest's state for cnats. Freed in onComplete, after the subscription's last callback.
+struct PendingRequest {
+    std::shared_ptr<QFutureInterface<Message>> future;
+    // Shared with asyncRequest(), which may still use it when the connection closes.
+    std::shared_ptr<natsSubscription> subscription;
+};
 
 void asyncRequestCallback(natsConnection* /*nc*/, natsSubscription* natsSub, natsMsg* msg, void* closure) {
-    const FutureHolder& future_iface = *static_cast<FutureHolder*>(closure);
+    const auto& future_iface = static_cast<PendingRequest*>(closure)->future;
 
     if (msg) {
         if (natsMsg_IsNoResponders(msg)) {
@@ -89,21 +93,23 @@ void asyncRequestCallback(natsConnection* /*nc*/, natsSubscription* natsSub, nat
             const Message m(msg);
             future_iface->reportResult(m);
         }
-    } else {
+    } else if (!future_iface->isFinished()) {
+        // cnats also delivers a timeout that was queued behind the reply, and reporting that would clear the reply.
         future_iface->reportException(Exception(NATS_TIMEOUT));
     }
     future_iface->reportFinished();
-    natsSubscription_Destroy(natsSub);
+    // A reply already closes the subscription, which is limited to one message.
+    if (!msg)
+        (void)natsSubscription_Unsubscribe(natsSub);
 }
 
 // Also runs when the connection closes before a reply arrives.
 void asyncRequestComplete(void* closure) {
-    auto* const holder = static_cast<FutureHolder*>(closure);
-    if (!(*holder)->isFinished()) {
-        (*holder)->reportException(Exception(NATS_CONNECTION_CLOSED));
-        (*holder)->reportFinished();
+    const std::unique_ptr<PendingRequest> request(static_cast<PendingRequest*>(closure));
+    if (!request->future->isFinished()) {
+        request->future->reportException(Exception(NATS_CONNECTION_CLOSED));
+        request->future->reportFinished();
     }
-    delete holder;
 }
 
 ConnectionCore& coreFrom(void* closure) { return *static_cast<ConnectionCore*>(closure); }
@@ -416,19 +422,26 @@ QFuture<Message> Client::asyncRequest(const Message& msg, NatsTimeout timeout) {
 
     // QFutureInterface is undocumented; Qt6 provides QPromise instead
     // based on https://stackoverflow.com/questions/59197694/qt-how-to-create-a-qfuture-from-a-thread
-    auto* const holder = new FutureHolder(std::make_shared<QFutureInterface<Message>>());
-    natsSubscription* subscription = nullptr;
+    const auto future_iface = std::make_shared<QFutureInterface<Message>>();
+    future_iface->reportStarted();
+    auto* const request = new PendingRequest{future_iface, nullptr};
+    natsSubscription* natsSub = nullptr;
     const natsStatus s = natsConnection_SubscribeTimeout(
-        &subscription, conn, inbox.constData(), timeout.count(), &asyncRequestCallback, holder
+        &natsSub, conn, inbox.constData(), timeout.count(), &asyncRequestCallback, request
     );
     if (s != NATS_OK) {
-        delete holder;
+        delete request;
         throw Exception(s);
     }
-    (void)natsSubscription_SetOnCompleteCB(subscription, &asyncRequestComplete, holder);
-    (*holder)->reportStarted();
-    // Once the request is published, cnats may free the holder at any time.
-    QFuture<Message> f = (*holder)->future();
+    const std::shared_ptr<natsSubscription> subscription(natsSub, &natsSubscription_Destroy);
+    request->subscription = subscription;
+    // Once this succeeds, cnats may free `request` at any time.
+    if (natsSubscription_SetOnCompleteCB(natsSub, &asyncRequestComplete, request) != NATS_OK) {
+        // The connection has closed, so onComplete won't run. `request` is left allocated, because a timeout may
+        // still be using it.
+        request->subscription.reset();
+        throw Exception(NATS_CONNECTION_CLOSED);
+    }
     m_pendingAsyncRequests.erase(
         std::remove_if(
             m_pendingAsyncRequests.begin(),
@@ -437,19 +450,20 @@ QFuture<Message> Client::asyncRequest(const Message& msg, NatsTimeout timeout) {
         ),
         m_pendingAsyncRequests.end()
     );
-    m_pendingAsyncRequests.push_back(*holder);
+    m_pendingAsyncRequests.push_back(future_iface);
 
     try {
-        checkError(natsSubscription_AutoUnsubscribe(subscription, 1));
+        checkError(natsSubscription_AutoUnsubscribe(natsSub, 1));
         // can't do msg.reply = inbox; publish(msg); because "msg" is constant
         convertAndHandle(msg, inbox.constData(), [&](const auto& p) {
             checkError(natsConnection_PublishMsg(conn, p.get()));
         });
     } catch (...) {
-        natsSubscription_Destroy(subscription);
+        // Closes the subscription, after which onComplete frees `request`.
+        (void)natsSubscription_Unsubscribe(natsSub);
         throw;
     }
-    return f;
+    return future_iface->future();
 }
 
 Subscription* Client::subscribe(const QString& subject) {
